@@ -130,7 +130,7 @@ def fetch_total(url):
 def fetch_chapters(url):
     best = None
     last_err = "yt-dlp error"
-    attempts = [[], ["--extractor-args", "youtube:player_client=android,web"]]
+    attempts = [js_runtime_args(), js_runtime_args()]  # YTDL-FORMAT-FIX (2nd try = retry)
     for extra in attempts:
         try:
             r = subprocess.run(
@@ -275,10 +275,25 @@ def fix_mp4(job, path, dur=None):
     return False
 
 
+# ---- YTDL-FORMAT-FIX: JS runtime detect (YouTube ko ab chahiye) ----
+def js_runtime_args():
+    for binary, name in (("deno", "deno"), ("node", "node"), ("bun", "bun"), ("qjs", "quickjs")):
+        if shutil.which(binary):
+            return ["--js-runtimes", name]
+    return []
+
+
+def ejs_installed():
+    try:
+        import importlib.util
+        return importlib.util.find_spec("yt_dlp_ejs") is not None
+    except Exception:
+        return False
+
+
 def build_base(o, aria_args):
     ex = o.get("extras") or {}
-    cmd = YTDLP + ["--progress", "--newline", "-c", "--no-warnings",
-                   "--extractor-args", "youtube:player_client=android,web"]
+    cmd = YTDLP + ["--progress", "--newline", "-c", "--no-warnings"] + js_runtime_args()
     if ex.get("aria2"):
         cmd += ["--downloader", "aria2c", "--downloader-args", aria_args]
     if ex.get("subs"):
@@ -299,17 +314,18 @@ def build_base(o, aria_args):
 def media_args(o, for_chapter=False):
     """Audio/Video ke format wale arguments. (args, suffix) return karta hai."""
     if o["type"] == "audio":
-        args = ["-x", "--audio-format", o.get("audio_format", "mp3")]
+        args = ["-f", "ba/b", "-x", "--audio-format", o.get("audio_format", "mp3")]
         if o.get("audio_quality"):
             args += ["--audio-quality", o["audio_quality"]]
         return args, ""
     res = int(o.get("res") or 720)
     if o.get("video_mode") == "advance":
         fps = int(o.get("fps") or 30)
-        fmt = "bv*[height<=%d][fps<=%d]+ba" % (res, fps)
+        fmt = ("bv*[height<=%d][fps<=%d]+ba/bv*[height<=%d]+ba/b[height<=%d]/bv*+ba/b"
+               % (res, fps, res, res))
         suffix = "_%dp_%dfps" % (res, fps)
     else:
-        fmt = "best[height<=%d]" % res
+        fmt = "bv*[height<=%d]+ba/b[height<=%d]/bv*+ba/b" % (res, res)
         suffix = "_%dp" % res
     return ["-f", fmt, "--merge-output-format", "mp4", "--remux-video", "mp4"], suffix
 
@@ -1230,6 +1246,11 @@ if __name__ == "__main__":
     print("  Open: %s" % url)
     print("  Save folder: %s" % BASE_DIR)
     print("  Band karne ke liye: Ctrl + C")
+    # YTDL-FORMAT-FIX: startup checks
+    if not js_runtime_args():
+        print("  [!] JS runtime nahi mila -> chalao: pkg install nodejs -y")
+    if not ejs_installed() and YTDLP[0] != "yt-dlp":
+        print("  [!] yt-dlp-ejs missing -> chalao: pip install -U 'yt-dlp[default]'")
     print("=" * 40)
     threading.Thread(target=open_browser, args=(url,), daemon=True).start()
     app.run(host=HOST, port=PORT, threaded=True, debug=False)
